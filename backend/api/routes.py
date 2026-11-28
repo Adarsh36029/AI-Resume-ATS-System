@@ -2,6 +2,7 @@ import logging
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 
 from backend.api.auth import get_current_user
 from backend.models.schemas import AnalysisResponse, ComponentScores, JDComparison, SkillValidationDetails
@@ -27,25 +28,20 @@ async def analyze_resume(
     job_description: str = Form('', description='Job description text (optional)'),
     user_id: str = Depends(get_current_user),
 ):
-    warnings: List[str] = []
-
-
-    nlp      = request.app.state.nlp
+    print("STEP 1: Request received in analyze_resume", flush=True)
+    nlp = request.app.state.nlp
     embedder = request.app.state.embedder
 
-
     try:
+        print("STEP 1A: Reading uploaded file...", flush=True)
         file_bytes = await resume.read()
-        filename   = resume.filename or 'resume'
+        filename = resume.filename or 'resume'
 
-        from backend.services.resume_parser import (
-            FileParsingError,
-            FileValidationError,
-            parse_resume_file,
-        )
-
-        resume_text, _metadata = parse_resume_file(file_bytes, filename)
-        logger.info(f"Parsed '{filename}': {len(resume_text)} chars extracted")
+        print("STEP 1B: Importing resume_parser...", flush=True)
+        from backend.services.resume_parser import parse_resume_file
+        print("STEP 2: Parsing resume file...", flush=True)
+        resume_text, _metadata = await run_in_threadpool(parse_resume_file, file_bytes, filename)
+        print(f"STEP 3: Parsed '{filename}' ({len(resume_text)} chars)", flush=True)
 
     except Exception as exc:
         logger.error(f'File parsing failed: {exc}')
@@ -54,16 +50,20 @@ async def analyze_resume(
             detail=f'Could not read or parse the resume: {exc}',
         )
 
-    #Full Analysis Pipeline 
     try:
         from backend.services.resume_analyzer import analyze_full_resume
-        
-        result = analyze_full_resume(
+        print("STEP 4: Starting analyze_full_resume...", flush=True)
+        result = await run_in_threadpool(
+            analyze_full_resume,
             resume_text=resume_text,
             nlp=nlp,
             embedder=embedder,
-            job_description=job_description
+            job_description=job_description,
         )
+        print("STEP 5: analyze_full_resume finished!", flush=True)
+    except Exception as exc:
+        logger.error(f'Full analysis pipeline failed: {exc}')
+        raise HTTPException(status_code=500, detail=f'Analysis pipeline failed: {exc}')
     except Exception as exc:
         logger.error(f'Full analysis pipeline failed: {exc}')
         raise HTTPException(status_code=500, detail=f'Analysis pipeline failed: {exc}')

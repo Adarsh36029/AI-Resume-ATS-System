@@ -4,7 +4,7 @@ import requests
 import streamlit as st
 
 
-DEFAULT_BACKEND_URL = "http://localhost:8000"
+DEFAULT_BACKEND_URL = "http://127.0.0.1:8000"
 
 
 def _backend_url() -> str:
@@ -38,7 +38,7 @@ def analyze_resume(
         files=files,
         data=data,
         headers=_auth_headers(access_token),
-        timeout=180,
+        timeout=(15,300),
     )
     response.raise_for_status()
     return response.json()

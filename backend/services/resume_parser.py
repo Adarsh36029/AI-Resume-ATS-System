@@ -1,34 +1,32 @@
 import io
-import magic
-from typing import Tuple, Optional, Tuple
+import os
+from typing import Tuple, Optional
 
-import pdfplumber
 from docx import Document
 import PyPDF2
 
-from backend.utils.file_utils import(
-    FileParsingError, 
-    TextExtractionError, 
-    FileUploadError, 
-    log_error, 
-    log_warning, 
-    log_info, 
-    with_fallback
+from backend.utils.file_utils import (
+    FileParsingError,
+    TextExtractionError,
+    FileUploadError,
+    log_error,
+    log_warning,
+    log_info,
+    with_fallback,
 )
 
 from backend.core.config import (
     MAX_FILE_SIZE_BYTES,
-    MAX_FILE_SIZE_MB, 
-    SUPPORTED_MIME_TYPES
+    MAX_FILE_SIZE_MB,
+    SUPPORTED_MIME_TYPES,
 )
 
-class FileParsingError(Exception):
-    pass
 
 class FileValidationError(Exception):
     pass
 
-def validate_file(file_data:bytes, filename:str)->Tuple[bool, str, Optional[str]]:
+
+def validate_file(file_data: bytes, filename: str) -> Tuple[bool, str, Optional[str]]:
     file_size_bytes = len(file_data)
     if file_size_bytes > MAX_FILE_SIZE_BYTES:
         size_mb = file_size_bytes / (1024 * 1024)
@@ -36,25 +34,23 @@ def validate_file(file_data:bytes, filename:str)->Tuple[bool, str, Optional[str]
             f'File size ({size_mb:.2f} MB) exceeds the maximum of {MAX_FILE_SIZE_MB} MB. '
             'Please upload a smaller file or compress your resume.'
         ), None
-    
-    if file_size_bytes==0:
-        return False, 'uploade file is empty...please check the file you have uploaded and try again'
-    
-    try:
-        mime_type=magic.from_buffer(file_data, mime=True)
-    except Exception as e:
-        return False, f"error deteminin the file type : {e}", None
-    
-    if mime_type not in SUPPORTED_MIME_TYPES:
-        supported=', '.join(SUPPORTED_MIME_TYPES.keys()).upper()
-        return False, (
-            f'Unsupported file type: {mime_type}. '
-            f'Please upload one of: {supported}.'
-        ), None
-    
-    
 
-    return True, '', SUPPORTED_MIME_TYPES[mime_type]
+    if file_size_bytes == 0:
+        return False, 'Uploaded file is empty. Please check the file and try again.', None
+
+    ext = os.path.splitext(filename or '')[1].lower()
+    if ext == '.pdf' or file_data[:4] == b'%PDF':
+        return True, '', 'pdf'
+    if ext == '.docx' or file_data[:2] == b'PK':
+        return True, '', 'docx'
+    if ext == '.doc':
+        return True, '', 'doc'
+
+    return False, (
+        f'Unsupported file type: {ext or "unknown"}. '
+        'Please upload a PDF or DOCX file.'
+    ), None
+
 
 def _extract_pdf_hyperlinks(file_data: bytes) -> str:
     urls = []
@@ -71,7 +67,6 @@ def _extract_pdf_hyperlinks(file_data: bytes) -> str:
                     action = annot.get('/A', {})
                     uri = action.get('/URI', '')
                     if uri and isinstance(uri, (str, bytes)):
-                        # PyPDF2 may return bytes for URI values
                         if isinstance(uri, bytes):
                             uri = uri.decode('utf-8', errors='ignore')
                         uri = uri.strip()
@@ -85,6 +80,8 @@ def _extract_pdf_hyperlinks(file_data: bytes) -> str:
 
 
 def _extract_pdf_with_pdfplumber(file_data: bytes) -> str:
+    import pdfplumber
+
     text = ''
     with pdfplumber.open(io.BytesIO(file_data)) as pdf:
         for page in pdf.pages:
@@ -97,7 +94,7 @@ def _extract_pdf_with_pdfplumber(file_data: bytes) -> str:
             'pdfplumber extracted no text',
             user_message='No text could be extracted from the PDF.'
         )
-    
+
     hyperlinks = _extract_pdf_hyperlinks(file_data)
     if hyperlinks:
         text = text.strip() + '\n' + hyperlinks
@@ -127,18 +124,18 @@ def _extract_pdf_with_pypdf2(file_data: bytes) -> str:
 
 
 def extract_text_from_pdf(file_data: bytes) -> str:
-    try: 
-        result, used_fallback=with_fallback(
-        _extract_pdf_with_pdfplumber, 
-        _extract_pdf_with_pypdf2, 
-        file_data, 
-        log_fallback=True
-    )
-    
+    try:
+        result, used_fallback = with_fallback(
+            _extract_pdf_with_pdfplumber,
+            _extract_pdf_with_pypdf2,
+            file_data,
+            log_fallback=True,
+        )
+
         if used_fallback:
-            log_info('PDF EXTRACTION succeded using the PyPDF2 fallback', context='resume_parser')
+            log_info('PDF extraction succeeded using PyPDF2 fallback', context='resume_parser')
         return result
-        
+
     except Exception as e:
         log_error(e, context='extract_text_from_pdf')
         raise FileParsingError(
@@ -146,7 +143,7 @@ def extract_text_from_pdf(file_data: bytes) -> str:
             'The PDF may be corrupted, password-protected, or contain only scanned images. '
             'Please ensure it contains selectable text.'
         ) from e
-    
+
 
 def extract_text_from_docx(file_data: bytes) -> str:
     try:
@@ -170,7 +167,7 @@ def extract_text_from_docx(file_data: bytes) -> str:
                 'No text could be extracted from the document. '
                 'The document may be empty or corrupted.'
             )
-        
+
         try:
             for rel in doc.part.rels.values():
                 if 'hyperlink' in rel.reltype.lower():
@@ -184,7 +181,7 @@ def extract_text_from_docx(file_data: bytes) -> str:
         return text.strip()
 
     except FileParsingError:
-        raise   # Re-raise unchanged — don't wrap in another FileParsingError
+        raise
 
     except Exception as e:
         log_error(e, context='extract_text_from_docx')
@@ -194,54 +191,51 @@ def extract_text_from_docx(file_data: bytes) -> str:
             'Please try re-saving or converting to PDF.'
         ) from e
 
+
 def extract_text_from_doc(file_data: bytes) -> str:
     raise FileParsingError(
         'Legacy .doc format is not supported. '
-        'Please convert your document to .docx or .pdf and try again. '
-        'You can convert using Microsoft Word, Google Docs, or online tools.'
+        'Please convert your document to .docx or .pdf and try again.'
     )
 
-def extract_text(file_data:bytes, file_type:str)->str:
-    if file_type=='pdf':
+
+def extract_text(file_data: bytes, file_type: str) -> str:
+    if file_type == 'pdf':
         return extract_text_from_pdf(file_data)
-    elif file_type=='docx':
+    elif file_type == 'docx':
         return extract_text_from_docx(file_data)
-    elif file_type=='doc':
+    elif file_type == 'doc':
         return extract_text_from_doc(file_data)
     else:
         raise FileValidationError(
-            f'invalid file type: {file_type}. supported types are: pdf, docx and doc'
-
-
+            f'Invalid file type: {file_type}. Supported types are: pdf, docx and doc'
         )
-    
-def parse_resume_file(file_data: bytes, filename:str)->Tuple[str, dict]:
-    log_info(f'parsing file :{filename}', context='parse_Resume_file')
 
-    #phase01:validate file
+
+def parse_resume_file(file_data: bytes, filename: str) -> Tuple[str, dict]:
+    log_info(f'Parsing file: {filename}', context='parse_resume_file')
+
     try:
-        is_valid, error_msg, file_type=validate_file(file_data, filename)
+        is_valid, error_msg, file_type = validate_file(file_data, filename)
         if not is_valid:
-            log_warning(f'valiudation failed for file {filename}', context='parse_resume_file')
+            log_warning(f'Validation failed for file {filename}', context='parse_resume_file')
             raise FileValidationError(error_msg)
-    
-    except FileValidationError as e:
-        raise 
+
+    except FileValidationError:
+        raise
 
     except Exception as e:
         log_error(e, context='parse_resume_file_validation')
         raise FileValidationError(
             'Could not validate the uploaded file. Please ensure it is a valid PDF or DOCX.'
         ) from e
-    
-    #phase02: extraction of file
 
     try:
         text = extract_text(file_data, file_type)
         log_info(f'Extracted {len(text)} chars from {filename}', context='parse_resume_file')
 
     except FileParsingError:
-        raise   # Re-raise unchanged
+        raise
 
     except Exception as e:
         log_error(e, context='parse_resume_file_extraction')
@@ -251,10 +245,10 @@ def parse_resume_file(file_data: bytes, filename:str)->Tuple[str, dict]:
         ) from e
 
     metadata = {
-        'filename':        filename,
-        'file_type':       file_type,
+        'filename': filename,
+        'file_type': file_type,
         'file_size_bytes': len(file_data),
-        'text_length':     len(text),
-        'success':         True,
+        'text_length': len(text),
+        'success': True,
     }
     return text, metadata
