@@ -3,6 +3,11 @@
 **Developed by:** Adarsh Singh
 
 An AI-powered Applicant Tracking System (ATS) and resume analyzer that evaluates how well a resume matches a job description, calculates category-wise ATS scores, and provides actionable LLM-generated improvement suggestions.
+## Demo
+
+
+https://github.com/user-attachments/assets/9c85fdfb-3d70-47d8-97cf-6ea923987d59
+
 
 ## Key Features
 - **Resume Parsing & Skill Extraction:** Supports PDF, DOC, and DOCX resumes to extract skills, experience, and formatting details.
